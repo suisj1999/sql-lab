@@ -1,0 +1,11 @@
+[project]
+name = "sql-lab"
+version = "0.1.0"
+description = "Local web SQL workbench: schema-aware generation, optimisation and explanation with enforced read-only execution"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic>=0.40.0",
+    "psycopg[binary]>=3.2.0",
+    "pymysql>=1.1.1",
+]

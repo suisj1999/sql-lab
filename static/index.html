@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SQL Lab · Local SQL Workbench</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <h1 class="brand-name">SQL Lab</h1>
+    <span class="brand-sub">Local SQL Workbench</span>
+  </div>
+
+  <div class="topbar-controls">
+    <label class="field">
+      <span class="field-label">Connection</span>
+      <select id="conn-select" class="select"></select>
+    </label>
+    <label class="field">
+      <span class="field-label">Database</span>
+      <select id="db-select" class="select"></select>
+    </label>
+    <button type="button" id="btn-manage" class="btn btn-ghost" title="Manage connections">Manage connections</button>
+    <button type="button" id="btn-refresh" class="btn btn-ghost">Refresh schema</button>
+    <span id="llm-badge" class="badge badge-idle" title="LLM status" aria-live="polite">LLM not connected</span>
+    <span class="badge badge-lock" title="Everything runs over a read-only connection; writes are rejected">Read-only</span>
+  </div>
+</header>
+
+<main class="workspace">
+
+  <!-- ── Left pane: schema ── -->
+  <section class="pane pane-schema">
+    <div class="pane-head">
+      <h2 class="pane-title">Schema</h2>
+      <span id="schema-meta" class="pane-meta" aria-live="polite"></span>
+    </div>
+    <div class="pane-tools">
+      <input id="schema-search" class="input" type="search" placeholder="Search tables / columns"
+             aria-label="Search tables and columns">
+      <label class="checkline">
+        <input type="checkbox" id="select-all-tables">
+        <span>Select all for context</span>
+      </label>
+      <div id="selection-hint" class="pane-note" aria-live="polite"></div>
+    </div>
+    <div id="schema-tree" class="pane-body">
+      <div class="empty">Pick a database to get started.</div>
+    </div>
+  </section>
+
+  <!-- ── Middle pane: input + editor ── -->
+  <section class="pane pane-main">
+    <h2 class="sr-only">SQL workspace</h2>
+    <div class="mode-bar">
+      <div class="mode-tabs" role="tablist" aria-label="Action">
+        <button type="button" id="tab-generate" class="mode-tab is-active" data-mode="generate"
+                role="tab" aria-selected="true" aria-controls="prompt-generate">Generate</button>
+        <button type="button" id="tab-optimize" class="mode-tab" data-mode="optimize"
+                role="tab" aria-selected="false" aria-controls="prompt-optimize" tabindex="-1">Optimize</button>
+        <button type="button" id="tab-explain" class="mode-tab" data-mode="explain"
+                role="tab" aria-selected="false" aria-controls="prompt-explain" tabindex="-1">Explain</button>
+      </div>
+      <div class="mode-hint" id="mode-hint" aria-live="polite">Describe the requirement in business terms to generate a single runnable statement.</div>
+    </div>
+
+    <div class="prompt-block" id="prompt-generate" role="tabpanel" aria-labelledby="tab-generate">
+      <textarea id="question" class="textarea" rows="3"
+        aria-label="Business requirement to translate into SQL"
+        placeholder="e.g. total output-invoice amount per company over the last 30 days, top 10"></textarea>
+      <div class="prompt-foot">
+        <input id="notes" class="input input-wide" type="text"
+               aria-label="Additional definitions for the model"
+               placeholder="Extra definitions (optional): tax-inclusive / deduplicated / by issue date…">
+        <button type="button" id="btn-generate" class="btn btn-primary">Generate SQL</button>
+      </div>
+    </div>
+
+    <div class="prompt-block is-hidden" id="prompt-optimize" role="tabpanel" aria-labelledby="tab-optimize">
+      <div class="block-note">Review and rewrite the SQL in the editor for performance, keeping its business meaning intact.</div>
+      <div class="prompt-foot">
+        <button type="button" id="btn-optimize" class="btn btn-primary">Analyse and rewrite</button>
+      </div>
+    </div>
+
+    <div class="prompt-block is-hidden" id="prompt-explain" role="tabpanel" aria-labelledby="tab-explain">
+      <div class="block-note">Explain the SQL in the editor step by step, and what each result column means.</div>
+      <div class="prompt-foot">
+        <button type="button" id="btn-explain" class="btn btn-primary">Explain SQL</button>
+      </div>
+    </div>
+
+    <div class="editor-wrap">
+      <div class="editor-head">
+        <span class="editor-label">SQL</span>
+        <span id="editor-status" class="editor-status" aria-live="polite"></span>
+        <div class="editor-actions">
+          <button type="button" id="btn-apply" class="btn btn-ghost btn-sm is-hidden">Replace with rewrite</button>
+          <button type="button" id="btn-copy" class="btn btn-ghost btn-sm">Copy</button>
+          <button type="button" id="btn-format" class="btn btn-ghost btn-sm">Format</button>
+          <button type="button" id="btn-plan" class="btn btn-ghost btn-sm">Query plan</button>
+          <button type="button" id="btn-run" class="btn btn-accent btn-sm">Run</button>
+        </div>
+      </div>
+      <textarea id="editor" class="editor" spellcheck="false" aria-label="SQL editor"
+        placeholder="Generated SQL appears here; edit it freely before running."></textarea>
+    </div>
+  </section>
+
+  <!-- ── Right pane: results / diagnostics / plan ── -->
+  <section class="pane pane-result">
+    <h2 class="sr-only">Output</h2>
+    <div class="subtabs" role="tablist" aria-label="Output view">
+      <button type="button" id="tab-result" class="subtab is-active" data-panel="result"
+              role="tab" aria-selected="true" aria-controls="panel-result">Result</button>
+      <button type="button" id="tab-diagnostic" class="subtab" data-panel="diagnostic"
+              role="tab" aria-selected="false" aria-controls="panel-diagnostic" tabindex="-1">Diagnostics</button>
+      <button type="button" id="tab-plan" class="subtab" data-panel="plan"
+              role="tab" aria-selected="false" aria-controls="panel-plan" tabindex="-1">Plan</button>
+    </div>
+
+    <div class="panel is-active" id="panel-result" role="tabpanel" aria-labelledby="tab-result" tabindex="0">
+      <div id="result-meta" class="result-meta" role="status" aria-live="polite"></div>
+      <div id="result-body" class="pane-body">
+        <div class="empty">Results show up here.</div>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-diagnostic" role="tabpanel" aria-labelledby="tab-diagnostic" tabindex="0">
+      <div id="diagnostic-body" class="pane-body markdown">
+        <div class="empty">Optimisation advice and model explanations show up here.</div>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-plan" role="tabpanel" aria-labelledby="tab-plan" tabindex="0">
+      <pre id="plan-body" class="plan-body"><span class="empty">Click "Query plan" to see the database's execution plan.</span></pre>
+    </div>
+  </section>
+
+</main>
+
+<!-- ── Connection manager modal ── -->
+<div id="modal" class="modal is-hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3 id="modal-title">Connections</h3>
+      <button type="button" id="modal-close" class="btn btn-ghost btn-sm">Close</button>
+    </div>
+    <div class="modal-body">
+      <ul id="conn-list" class="conn-list"></ul>
+
+      <form id="conn-form" class="conn-form">
+        <h4>Add connection</h4>
+        <div class="form-grid">
+          <label class="field">
+            <span class="field-label">Name</span>
+            <input id="f-name" class="input" required placeholder="e.g. Production read replica">
+          </label>
+          <label class="field">
+            <span class="field-label">Type</span>
+            <select id="f-kind" class="select">
+              <option value="postgres">PostgreSQL</option>
+              <option value="mysql">MySQL</option>
+              <option value="sqlite">SQLite</option>
+            </select>
+          </label>
+          <label class="field" data-for="server">
+            <span class="field-label">Host</span>
+            <input id="f-host" class="input" placeholder="localhost">
+          </label>
+          <label class="field" data-for="server">
+            <span class="field-label">Port</span>
+            <input id="f-port" class="input" type="number" placeholder="5432">
+          </label>
+          <label class="field" data-for="server">
+            <span class="field-label">User</span>
+            <input id="f-user" class="input">
+          </label>
+          <label class="field" data-for="server">
+            <span class="field-label">Password</span>
+            <input id="f-password" class="input" type="password" autocomplete="off">
+          </label>
+          <label class="field" data-for="server">
+            <span class="field-label">Default database</span>
+            <input id="f-database" class="input">
+          </label>
+          <label class="field" data-for="sqlite">
+            <span class="field-label">Database file</span>
+            <input id="f-file" class="input" placeholder="/path/to/db.sqlite3">
+          </label>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">Save connection</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast is-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
