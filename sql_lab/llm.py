@@ -28,6 +28,11 @@ _NO_TEXT_MESSAGE = (
     "(for example MiniMax-M2.7-highspeed) generally resolves this."
 )
 
+# The streaming and the non-streaming path share these, so that a call
+# behaves the same whichever way it is made.
+CLIENT_TIMEOUT = 180.0
+CLIENT_MAX_RETRIES = 2
+
 
 def llm_status() -> dict[str, Any]:
     """Return the model status shown in the frontend top bar.
@@ -47,8 +52,14 @@ def llm_status() -> dict[str, Any]:
     }
 
 
-def _client() -> anthropic.Anthropic:
-    """Build a client for non-streaming calls.
+def _client(llm: dict[str, Any]) -> anthropic.Anthropic:
+    """Build a client for a model call.
+
+    Both paths go through here, so the timeout and the retry budget cannot
+    drift apart between them.
+
+    Args:
+        llm: The ``llm`` section of the settings.
 
     Returns:
         A configured Anthropic client.
@@ -56,8 +67,6 @@ def _client() -> anthropic.Anthropic:
     Raises:
         LLMError: If the API key environment variable is unset.
     """
-    settings = load_settings()
-    llm = settings["llm"]
     api_key = resolve_api_key(llm.get("api_key_env", "ANTHROPIC_AUTH_TOKEN"))
     if not api_key:
         raise LLMError(
@@ -67,8 +76,8 @@ def _client() -> anthropic.Anthropic:
     return anthropic.Anthropic(
         api_key=api_key,
         base_url=llm.get("base_url"),
-        timeout=120.0,
-        max_retries=2,
+        timeout=CLIENT_TIMEOUT,
+        max_retries=CLIENT_MAX_RETRIES,
     )
 
 
@@ -91,6 +100,21 @@ def _effort_kwargs(llm: dict[str, Any]) -> dict[str, Any]:
     return {"extra_body": {"reasoning": {"effort": effort}}} if effort else {}
 
 
+def _attempts(llm: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the request fragments to try, in order.
+
+    A model that rejects the reasoning effort is retried without it.
+
+    Args:
+        llm: The ``llm`` section of the settings.
+
+    Returns:
+        The keyword fragments to merge into the request.
+    """
+    effort = _effort_kwargs(llm)
+    return [effort, {}] if effort else [{}]
+
+
 def _request(client: anthropic.Anthropic, llm: dict[str, Any], **kwargs):
     """Issue a request, retrying once without reasoning effort on a 400.
 
@@ -102,12 +126,13 @@ def _request(client: anthropic.Anthropic, llm: dict[str, Any], **kwargs):
     Returns:
         The message response.
     """
-    try:
-        return client.messages.create(**_effort_kwargs(llm), **kwargs)
-    except anthropic.BadRequestError:
-        if not _effort_kwargs(llm):
+    for extra in _attempts(llm):
+        try:
+            return client.messages.create(**extra, **kwargs)
+        except anthropic.BadRequestError:
+            if extra:
+                continue
             raise
-        return client.messages.create(**kwargs)
 
 
 def complete(system: str, user: str) -> str:
@@ -127,7 +152,7 @@ def complete(system: str, user: str) -> str:
     llm = settings["llm"]
     try:
         response = _request(
-            _client(), llm,
+            _client(llm), llm,
             model=llm.get("model"),
             max_tokens=int(llm.get("max_tokens", 8000)),
             system=system,
@@ -164,18 +189,7 @@ def stream_complete(system: str, user: str) -> Iterator[str]:
     """
     settings = load_settings()
     llm = settings["llm"]
-    api_key = resolve_api_key(llm.get("api_key_env", "ANTHROPIC_AUTH_TOKEN"))
-    if not api_key:
-        raise LLMError(
-            f"No API key found. Set {llm.get('api_key_env')} in the .env file "
-            f"or the environment, or point the settings at another source."
-        )
-    client = anthropic.Anthropic(
-        api_key=api_key,
-        base_url=llm.get("base_url"),
-        timeout=180.0,
-        max_retries=1,
-    )
+    client = _client(llm)
     kwargs = dict(
         model=llm.get("model"),
         max_tokens=int(llm.get("max_tokens", 8000)),
@@ -186,7 +200,7 @@ def stream_complete(system: str, user: str) -> Iterator[str]:
     # Streaming errors surface only once the stream is entered, so the retry
     # has to wrap the whole `with` block rather than just the call.
     produced = False
-    for extra in ([_effort_kwargs(llm), {}] if _effort_kwargs(llm) else [{}]):
+    for extra in _attempts(llm):
         try:
             with client.messages.create(**extra, **kwargs) as stream:
                 for event in stream:

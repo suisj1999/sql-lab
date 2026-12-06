@@ -153,6 +153,103 @@ class LoadSettings(unittest.TestCase):
         self.assertEqual(config.load_settings()["llm"]["model"], "model-reloaded")
 
 
+class Connections(unittest.TestCase):
+    """Storing, updating and removing connections."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        for name, value in (("CONNECTIONS_FILE", root / "connections.json"),
+                            ("SETTINGS_FILE", root / "settings.json"),
+                            ("CONFIG_DIR", root)):
+            patcher = mock.patch.object(config, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def payload(self, **overrides) -> dict:
+        """Return a connection payload."""
+        conn = {
+            "name": "Local PostgreSQL",
+            "kind": "postgres",
+            "host": "localhost",
+            "port": 5432,
+            "user": "tax_ai",
+            "database": "tax_ai",
+        }
+        conn.update(overrides)
+        return conn
+
+    def test_saving_the_same_connection_twice_updates_one_record(self):
+        config.upsert_connection(self.payload(password="secret"))
+        config.upsert_connection(self.payload(password="secret"))
+        stored = config.load_connections()
+        self.assertEqual(len(stored), 1)
+
+    def test_the_id_survives_a_resave(self):
+        first = config.upsert_connection(self.payload(password="secret"))
+        second = config.upsert_connection(self.payload(password="secret"))
+        self.assertEqual(first["id"], second["id"])
+
+    def test_a_new_id_is_generated_when_there_is_no_match(self):
+        first = config.upsert_connection(self.payload(password="secret"))
+        second = config.upsert_connection(self.payload(host="other", password="secret"))
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual(len(config.load_connections()), 2)
+
+    def test_an_explicit_id_is_honoured(self):
+        stored = config.upsert_connection(self.payload(id="fixed", password="secret"))
+        self.assertEqual(stored["id"], "fixed")
+
+    def test_the_stored_password_is_kept_when_the_edit_omits_it(self):
+        first = config.upsert_connection(self.payload(password="secret"))
+        config.upsert_connection({k: v for k, v in self.payload().items()
+                                   if k != "password"})
+        stored = config.get_connection(first["id"])
+        self.assertEqual(stored["password"], "secret")
+
+    def test_the_password_is_not_returned(self):
+        stored = config.upsert_connection(self.payload(password="secret"))
+        self.assertNotIn("password", stored)
+
+    def test_deleting_removes_the_connection(self):
+        stored = config.upsert_connection(self.payload(password="secret"))
+        config.delete_connection(stored["id"])
+        self.assertEqual(config.load_connections(), [])
+
+
+class SaveSettings(unittest.TestCase):
+    """Persisting the settings."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        for name, value in (("SETTINGS_FILE", root / "settings.json"),
+                            ("CONFIG_DIR", root)):
+            patcher = mock.patch.object(config, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_a_partial_update_keeps_the_other_settings(self):
+        config.save_settings({"llm": {"model": "model-a"}, "max_rows": 42})
+        config.save_settings({"llm": {"base_url": "https://host"}})
+        stored = json.loads(config.SETTINGS_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(stored["max_rows"], 42)
+        self.assertEqual(stored["llm"]["model"], "model-a")
+        self.assertEqual(stored["llm"]["base_url"], "https://host")
+
+    def test_the_file_is_written_with_owner_only_permissions(self):
+        config.save_settings({"max_rows": 42})
+        mode = config.SETTINGS_FILE.stat().st_mode & 0o777
+        self.assertEqual(mode, 0o600)
+
+    def test_no_temporary_file_is_left_behind(self):
+        config.save_settings({"max_rows": 42})
+        leftovers = list(config.SETTINGS_FILE.parent.glob("*.tmp"))
+        self.assertEqual(leftovers, [])
+
+
 class EnvFileOrder(unittest.TestCase):
     """Which ``.env`` file is consulted when several exist."""
 

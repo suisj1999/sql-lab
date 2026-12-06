@@ -17,7 +17,19 @@ cd ~/projects/sql-lab
 uv sync
 .venv/bin/python server.py            # defaults to 127.0.0.1:8787
 .venv/bin/python server.py --port 9000
+.venv/bin/python server.py --log-level DEBUG --log-file /tmp/sql-lab.log
 ```
+
+| Flag | Meaning |
+|---|---|
+| `--host` | The address to bind (default `127.0.0.1`) |
+| `--port` | The port to listen on (default `8787`) |
+| `--log-level` | The lowest level to record: `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` |
+| `--log-file` | Also append the log to this file |
+
+On startup the server prints a summary — the `.env` file it will read, the
+model, whether the API key was found, the stored connections and the
+available dialects — and then logs every request.
 
 Dependencies (`pyproject.toml`): `anthropic`, `psycopg[binary]`, `pymysql`.
 The frontend is plain HTML/CSS/JS with no build step.
@@ -34,9 +46,14 @@ repository**:
 
 On first launch a connection `pg_local` is seeded (local PostgreSQL database
 `tax_ai`), with the password read from `DB_PASSWORD` in
-`~/projects/Tax.ai/backend/.env`. If that cannot be read, fill it in from
+`~/projects/Tax.ai/backend/.env`. Point `SQLLAB_SEED_ENV` at another file to
+seed from somewhere else. If the password cannot be read, fill it in from
 "Manage connections" in the UI. MySQL and SQLite connections are added in the
 same dialog; for SQLite, enter the path to the database file.
+
+A connection is identified by its name, kind, host, port, user and database.
+Saving the same connection twice updates the one record instead of adding a
+duplicate, and an edit that leaves the password empty keeps the stored one.
 
 ### The `.env` file
 
@@ -129,7 +146,9 @@ layer fails.
 - SQLite: opened as `file:<path>?mode=ro`, so the driver rejects writes.
 
 **3. Result layer**: at most 500 rows per run; anything beyond that is
-truncated and flagged `truncated` in the UI.
+truncated and flagged `truncated` in the UI. The cap is the smaller of what
+the client asks for and what the settings allow, and it is implemented once,
+in `dialects/base.py`, so no dialect can widen it on its own.
 
 ## Request guards
 
@@ -186,16 +205,59 @@ the request in flight.
 
 ```
 sql-lab/
-├── server.py            # entry point
+├── server.py            # entry point: argument parsing and logging setup
 ├── sql_lab/
 │   ├── config.py        # connection and settings persistence
 │   ├── safety.py        # read-only statement validation (pure functions)
 │   ├── llm.py           # Anthropic SDK calls, including streaming
 │   ├── prompts.py       # the three prompt sets + schema serialisation
-│   ├── api.py           # http.server routing + JSON API + SSE
+│   ├── logging_setup.py # the logging configuration
+│   ├── selfcheck.py     # the startup summary
+│   ├── api/             # the HTTP layer, one module per responsibility
+│   │   ├── errors.py    #   the error type and the shared error body
+│   │   ├── guards.py    #   the pure request guards
+│   │   ├── responses.py #   writing JSON, static files and SSE frames
+│   │   ├── target.py    #   resolving the database a request is aimed at
+│   │   ├── actions.py   #   the model-backed actions and the streamed frames
+│   │   ├── handlers.py  #   one function per endpoint
+│   │   ├── routes.py    #   the route table
+│   │   └── server.py    #   the request handler and the server entry point
 │   └── dialects/        # postgres / mysql / sqlite
-├── static/              # index.html / style.css / app.js
-└── tests/               # read-only validation and request-guard unit tests
+├── static/
+│   ├── index.html
+│   ├── style.css
+│   └── js/              # native ES modules, no build step
+└── tests/
+```
+
+The frontend is a set of native ES modules loaded by
+`<script type="module" src="js/main.js">`. The import graph is acyclic:
+`dom` / `state` → `http` / `markdown` → `schema` / `tabs` → `actions` /
+`modal` → `main`.
+
+### Endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/connections` | The stored connections and the model status |
+| POST | `/api/connections` | Save a connection |
+| POST | `/api/connections/delete` | Delete a connection |
+| GET | `/api/settings` | The effective settings |
+| POST | `/api/settings` | Merge and store settings |
+| GET | `/api/databases` | The databases of a connection |
+| GET | `/api/health` | Liveness, uptime, model status, connection count |
+| POST | `/api/schema` | The tables and columns of a database |
+| POST | `/api/run` | Run a statement, read-only |
+| POST | `/api/plan` | The execution plan of a statement |
+| POST | `/api/generate` · `/api/optimize` · `/api/explain` | The model-backed actions |
+| POST | `/api/generate/stream` · `/api/optimize/stream` · `/api/explain/stream` | The same actions, streamed over SSE |
+
+The JSON endpoint and the streamed endpoint return the same payload: both go
+through one `finalize` in `sql_lab/api/actions.py`, so the two paths cannot
+drift apart. `tests/test_contract.py` is the proof.
+
+```bash
+curl -s localhost:8787/api/health | python3 -m json.tool
 ```
 
 ## Self-check
@@ -203,6 +265,10 @@ sql-lab/
 ```bash
 .venv/bin/python -m unittest discover -s tests
 ```
+
+The suite covers the read-only validation, the request guards, the
+configuration resolution, the row cap, and the contract between the JSON and
+the streamed endpoints.
 
 Walk the whole chain with curl:
 

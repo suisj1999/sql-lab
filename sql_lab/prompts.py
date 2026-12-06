@@ -256,6 +256,39 @@ def build_generate_user(
     return "\n".join(parts)
 
 
+def build_sql_user(
+    sql: str,
+    schema_context: str,
+    dialect: str,
+    label: str,
+) -> str:
+    """Build the user message for a task that works on an existing statement.
+
+    Optimise and explain differ only in what they ask the model to do, so the
+    message shape is assembled once.
+
+    Args:
+        sql: The statement the task is about.
+        schema_context: Output of :func:`build_schema_context`.
+        dialect: The connection kind.
+        label: The line introducing the statement, e.g. ``"SQL to review:"``.
+
+    Returns:
+        The user message.
+    """
+    return "\n".join([
+        f"SQL dialect: {DIALECT_NOTE.get(dialect, dialect)}",
+        "",
+        "Database schema:",
+        schema_context,
+        "",
+        label,
+        "```sql",
+        sql.strip(),
+        "```",
+    ])
+
+
 def build_optimize_user(
     sql: str,
     schema_context: str,
@@ -271,17 +304,7 @@ def build_optimize_user(
     Returns:
         The user message.
     """
-    return "\n".join([
-        f"SQL dialect: {DIALECT_NOTE.get(dialect, dialect)}",
-        "",
-        "Database schema:",
-        schema_context,
-        "",
-        "SQL to review:",
-        "```sql",
-        sql.strip(),
-        "```",
-    ])
+    return build_sql_user(sql, schema_context, dialect, "SQL to review:")
 
 
 def build_explain_user(
@@ -299,14 +322,4 @@ def build_explain_user(
     Returns:
         The user message.
     """
-    return "\n".join([
-        f"SQL dialect: {DIALECT_NOTE.get(dialect, dialect)}",
-        "",
-        "Database schema:",
-        schema_context,
-        "",
-        "SQL to explain:",
-        "```sql",
-        sql.strip(),
-        "```",
-    ])
+    return build_sql_user(sql, schema_context, dialect, "SQL to explain:")

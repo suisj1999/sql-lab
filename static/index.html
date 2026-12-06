@@ -36,7 +36,7 @@
 
   <!-- ── Left pane: schema ── -->
   <section class="pane pane-schema">
-    <div class="pane-head">
+    <div class="bar pane-head">
       <h2 class="pane-title">Schema</h2>
       <span id="schema-meta" class="pane-meta" aria-live="polite"></span>
     </div>
@@ -57,19 +57,27 @@
   <!-- ── Middle pane: input + editor ── -->
   <section class="pane pane-main">
     <h2 class="sr-only">SQL workspace</h2>
-    <div class="mode-bar">
-      <div class="mode-tabs" role="tablist" aria-label="Action">
-        <button type="button" id="tab-generate" class="mode-tab is-active" data-mode="generate"
+    <div class="bar mode-bar">
+      <div class="tabs" role="tablist" aria-label="Action" id="mode-tabs"
+           data-panels="prompt-generate,prompt-optimize,prompt-explain"
+           data-hint="mode-hint">
+        <button type="button" id="tab-generate" class="tab is-active" data-key="generate"
+                data-target="prompt-generate"
+                data-hint="Describe the requirement in business terms to generate a single runnable statement."
                 role="tab" aria-selected="true" aria-controls="prompt-generate">Generate</button>
-        <button type="button" id="tab-optimize" class="mode-tab" data-mode="optimize"
+        <button type="button" id="tab-optimize" class="tab" data-key="optimize"
+                data-target="prompt-optimize"
+                data-hint="Review and rewrite the SQL in the editor for performance, keeping its business meaning intact."
                 role="tab" aria-selected="false" aria-controls="prompt-optimize" tabindex="-1">Optimize</button>
-        <button type="button" id="tab-explain" class="mode-tab" data-mode="explain"
+        <button type="button" id="tab-explain" class="tab" data-key="explain"
+                data-target="prompt-explain"
+                data-hint="Explain the SQL in the editor step by step, and what each result column means."
                 role="tab" aria-selected="false" aria-controls="prompt-explain" tabindex="-1">Explain</button>
       </div>
-      <div class="mode-hint" id="mode-hint" aria-live="polite">Describe the requirement in business terms to generate a single runnable statement.</div>
+      <div class="mode-hint" id="mode-hint" aria-live="polite"></div>
     </div>
 
-    <div class="prompt-block" id="prompt-generate" role="tabpanel" aria-labelledby="tab-generate">
+    <div class="prompt-block is-active" id="prompt-generate" role="tabpanel" aria-labelledby="tab-generate">
       <textarea id="question" class="textarea" rows="3"
         aria-label="Business requirement to translate into SQL"
         placeholder="e.g. total output-invoice amount per company over the last 30 days, top 10"></textarea>
@@ -81,14 +89,14 @@
       </div>
     </div>
 
-    <div class="prompt-block is-hidden" id="prompt-optimize" role="tabpanel" aria-labelledby="tab-optimize">
+    <div class="prompt-block" id="prompt-optimize" role="tabpanel" aria-labelledby="tab-optimize">
       <div class="block-note">Review and rewrite the SQL in the editor for performance, keeping its business meaning intact.</div>
       <div class="prompt-foot">
         <button type="button" id="btn-optimize" class="btn btn-primary">Analyse and rewrite</button>
       </div>
     </div>
 
-    <div class="prompt-block is-hidden" id="prompt-explain" role="tabpanel" aria-labelledby="tab-explain">
+    <div class="prompt-block" id="prompt-explain" role="tabpanel" aria-labelledby="tab-explain">
       <div class="block-note">Explain the SQL in the editor step by step, and what each result column means.</div>
       <div class="prompt-foot">
         <button type="button" id="btn-explain" class="btn btn-primary">Explain SQL</button>
@@ -96,7 +104,7 @@
     </div>
 
     <div class="editor-wrap">
-      <div class="editor-head">
+      <div class="bar editor-head">
         <span class="editor-label">SQL</span>
         <span id="editor-status" class="editor-status" aria-live="polite"></span>
         <div class="editor-actions">
@@ -115,13 +123,19 @@
   <!-- ── Right pane: results / diagnostics / plan ── -->
   <section class="pane pane-result">
     <h2 class="sr-only">Output</h2>
-    <div class="subtabs" role="tablist" aria-label="Output view">
-      <button type="button" id="tab-result" class="subtab is-active" data-panel="result"
-              role="tab" aria-selected="true" aria-controls="panel-result">Result</button>
-      <button type="button" id="tab-diagnostic" class="subtab" data-panel="diagnostic"
-              role="tab" aria-selected="false" aria-controls="panel-diagnostic" tabindex="-1">Diagnostics</button>
-      <button type="button" id="tab-plan" class="subtab" data-panel="plan"
-              role="tab" aria-selected="false" aria-controls="panel-plan" tabindex="-1">Plan</button>
+    <div class="bar" id="output-bar">
+      <div class="tabs" role="tablist" aria-label="Output view"
+           data-panels="panel-result,panel-diagnostic,panel-plan">
+        <button type="button" id="tab-result" class="tab is-active" data-key="result"
+                data-target="panel-result"
+                role="tab" aria-selected="true" aria-controls="panel-result">Result</button>
+        <button type="button" id="tab-diagnostic" class="tab" data-key="diagnostic"
+                data-target="panel-diagnostic"
+                role="tab" aria-selected="false" aria-controls="panel-diagnostic" tabindex="-1">Diagnostics</button>
+        <button type="button" id="tab-plan" class="tab" data-key="plan"
+                data-target="panel-plan"
+                role="tab" aria-selected="false" aria-controls="panel-plan" tabindex="-1">Plan</button>
+      </div>
     </div>
 
     <div class="panel is-active" id="panel-result" role="tabpanel" aria-labelledby="tab-result" tabindex="0">
@@ -204,6 +218,6 @@
 
 <div id="toast" class="toast is-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
 
-<script src="app.js"></script>
+<script type="module" src="js/main.js"></script>
 </body>
 </html>

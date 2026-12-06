@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import time
-from typing import Any
+from contextlib import contextmanager
+from typing import Any, Iterator
 
 import pymysql
 
-from .base import Column, Dialect, QueryResult, Table
+from .base import Column, Dialect, Table
 
 SCHEMA_QUERY = """
 SELECT
@@ -138,38 +138,26 @@ class MySQLDialect(Dialect):
             )
         return list(tables.values())
 
-    def run(self, conn: dict[str, Any], database: str, sql: str,
-            max_rows: int = 500) -> QueryResult:
-        """Execute a statement and return at most ``max_rows`` rows.
+    @contextmanager
+    def _cursor(self, conn: dict[str, Any], database: str,
+                sql: str) -> Iterator[Any]:
+        """Yield a pymysql cursor with the statement executed.
 
         Args:
             conn: The connection mapping.
             database: The database to run against.
             sql: The validated statement.
-            max_rows: Row cap; one extra row is fetched to detect truncation.
 
-        Returns:
-            The result set, flagged ``truncated`` when rows were dropped.
+        Yields:
+            The cursor.
         """
-        started = time.perf_counter()
         mysql_conn = self.connect(conn, database)
         try:
             with mysql_conn.cursor() as cursor:
                 cursor.execute(sql)
-                columns = [desc[0] for desc in (cursor.description or [])]
-                rows = cursor.fetchmany(max_rows + 1)
+                yield cursor
         finally:
             mysql_conn.close()
-        elapsed = (time.perf_counter() - started) * 1000
-        truncated = len(rows) > max_rows
-        rows = rows[:max_rows]
-        return QueryResult(
-            columns=columns,
-            rows=[list(row) for row in rows],
-            elapsed_ms=elapsed,
-            truncated=truncated,
-            row_count=len(rows),
-        )
 
     def explain(self, conn: dict[str, Any], database: str, sql: str) -> str:
         """Return the execution plan as a pipe-separated text table."""

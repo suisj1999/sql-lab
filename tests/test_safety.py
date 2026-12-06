@@ -210,6 +210,23 @@ class FindReferencedTablesTest(unittest.TestCase):
         self.assertNotIn("recent", found)
         self.assertNotIn("totals", found)
 
+    def test_a_quoted_table_name_is_found_and_unquoted(self):
+        found = safety.find_referenced_tables('SELECT * FROM "Orders"')
+        self.assertEqual(found, ["Orders"])
+
+    def test_a_quoted_qualified_table_name_is_found(self):
+        found = safety.find_referenced_tables(
+            'SELECT * FROM "public"."Orders" o JOIN company c ON c.id = o.cid'
+        )
+        self.assertIn("public.Orders", found)
+        self.assertIn("company", found)
+
+    def test_a_quoted_cte_name_is_not_counted_as_a_table(self):
+        found = safety.find_referenced_tables(
+            'WITH "t" AS (SELECT 1 AS a FROM x) SELECT * FROM "t"'
+        )
+        self.assertEqual(found, ["x"])
+
 
 class SplitStatementsTest(unittest.TestCase):
     """Tests for :func:`sql_lab.safety.split_statements`."""

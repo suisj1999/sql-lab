@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import os
 import sqlite3
-import time
-from typing import Any
+from contextlib import contextmanager
+from typing import Any, Iterator
 from urllib.parse import quote
 
-from .base import Column, Dialect, QueryResult, Table
+from .base import Column, Dialect, Table
 
 
 class SQLiteDialect(Dialect):
@@ -115,37 +115,24 @@ class SQLiteDialect(Dialect):
         finally:
             sqlite_conn.close()
 
-    def run(self, conn: dict[str, Any], database: str, sql: str,
-            max_rows: int = 500) -> QueryResult:
-        """Execute a statement and return at most ``max_rows`` rows.
+    @contextmanager
+    def _cursor(self, conn: dict[str, Any], database: str,
+                sql: str) -> Iterator[Any]:
+        """Yield a sqlite3 cursor with the statement executed.
 
         Args:
             conn: The connection mapping.
             database: Path to the database file.
             sql: The validated statement.
-            max_rows: Row cap; one extra row is fetched to detect truncation.
 
-        Returns:
-            The result set, flagged ``truncated`` when rows were dropped.
+        Yields:
+            The cursor.
         """
-        started = time.perf_counter()
         sqlite_conn = self.connect(conn, database)
         try:
-            cursor = sqlite_conn.execute(sql)
-            columns = [desc[0] for desc in (cursor.description or [])]
-            rows = cursor.fetchmany(max_rows + 1)
+            yield sqlite_conn.execute(sql)
         finally:
             sqlite_conn.close()
-        elapsed = (time.perf_counter() - started) * 1000
-        truncated = len(rows) > max_rows
-        rows = rows[:max_rows]
-        return QueryResult(
-            columns=columns,
-            rows=[list(row) for row in rows],
-            elapsed_ms=elapsed,
-            truncated=truncated,
-            row_count=len(rows),
-        )
 
     def explain(self, conn: dict[str, Any], database: str, sql: str) -> str:
         """Return the query plan as pipe-separated text."""

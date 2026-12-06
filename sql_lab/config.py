@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import os
 import stat
+import tempfile
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -55,13 +57,28 @@ def _read_json(path: Path, default: Any) -> Any:
 
 
 def _write_json(path: Path, data: Any) -> None:
-    """Write JSON to ``path`` and clamp its mode to 0600."""
+    """Write JSON to ``path`` atomically, with mode 0600.
+
+    The file holds passwords, so a crash in the middle of a write must not
+    leave a truncated file behind: the content goes to a temporary file in the
+    same directory and is then renamed over the target.
+
+    Args:
+        path: The file to write.
+        data: The JSON-serialisable payload.
+    """
     _ensure_dir()
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    payload = json.dumps(data, ensure_ascii=False, indent=2)
+    handle, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".",
+                                        suffix=".tmp")
     try:
-        path.chmod(stat.S_IRUSR | stat.S_IWUSR)
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(payload)
+        os.chmod(tmp_name, stat.S_IRUSR | stat.S_IWUSR)
+        os.replace(tmp_name, path)
     except OSError:
-        pass
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
 
 
 # ── .env files ────────────────────────────────────────────────────
@@ -136,6 +153,15 @@ def _env_values() -> dict[str, str]:
     return merged
 
 
+def env_sources() -> list[Path]:
+    """Return the ``.env`` files that exist, in priority order.
+
+    Returns:
+        The existing candidate files; the first one wins.
+    """
+    return [path for path in _env_files() if path.is_file()]
+
+
 def env_value(name: str, default: str | None = None) -> str | None:
     """Look up a variable, preferring the ``.env`` files.
 
@@ -190,15 +216,22 @@ def load_settings() -> dict[str, Any]:
 
 
 def save_settings(settings: dict[str, Any]) -> dict[str, Any]:
-    """Persist settings and return the merged result.
+    """Merge the given settings into the stored ones and persist them.
+
+    A partial update must not silently drop the settings it does not mention.
 
     Args:
-        settings: The full settings mapping to write to disk.
+        settings: The settings to store.
 
     Returns:
         The settings as reloaded through :func:`load_settings`.
     """
-    _write_json(SETTINGS_FILE, settings)
+    stored = _read_json(SETTINGS_FILE, {})
+    merged = {**stored, **settings}
+    llm = {**stored.get("llm", {}), **settings.get("llm", {})}
+    if llm:
+        merged["llm"] = llm
+    _write_json(SETTINGS_FILE, merged)
     return load_settings()
 
 
@@ -239,6 +272,35 @@ def get_connection(conn_id: str) -> dict[str, Any]:
     raise KeyError(f"Connection not found: {conn_id}")
 
 
+# The fields that identify a connection by what it points at, rather than by
+# the id the tool happened to give it.
+NATURAL_KEY_FIELDS = ("name", "kind", "host", "port", "user", "database")
+
+
+def _match_connection(connections: list[dict[str, Any]],
+                      candidate: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the stored connection that matches a candidate's natural key.
+
+    Args:
+        connections: The stored connections.
+        candidate: The connection being saved.
+
+    Returns:
+        The matching connection, or None when there is none.
+    """
+    if not candidate.get("name"):
+        return None
+
+    def key(conn: dict[str, Any]) -> tuple[str, ...]:
+        return tuple(str(conn.get(field, "")) for field in NATURAL_KEY_FIELDS)
+
+    target = key(candidate)
+    for existing in connections:
+        if key(existing) == target:
+            return existing
+    return None
+
+
 def upsert_connection(conn: dict[str, Any]) -> dict[str, Any]:
     """Insert or update a connection.
 
@@ -246,23 +308,30 @@ def upsert_connection(conn: dict[str, Any]) -> dict[str, Any]:
     frontend can round-trip the password-free representation it receives from
     :func:`public_connections`.
 
+    A connection saved without an id is matched against the stored ones by
+    its natural key, so saving the same form twice updates one record rather
+    than appending a duplicate.
+
     Args:
-        conn: The connection mapping to store. An ``id`` is generated when
-            absent.
+        conn: The connection mapping to store.
 
     Returns:
         The stored connection with the password stripped.
     """
     connections = load_connections()
     payload = dict(conn)
-    payload.setdefault("id", f"conn_{len(connections) + 1}_{abs(hash(conn.get('name', ''))) % 10000}")
+    conn_id = payload.get("id")
+    if not conn_id:
+        existing = _match_connection(connections, payload)
+        conn_id = (existing or {}).get("id") or f"conn_{uuid.uuid4().hex[:12]}"
+    payload["id"] = conn_id
     if not payload.get("password"):
         for existing in connections:
-            if existing.get("id") == payload["id"]:
+            if existing.get("id") == conn_id:
                 payload["password"] = existing.get("password", "")
                 break
     for index, existing in enumerate(connections):
-        if existing.get("id") == payload["id"]:
+        if existing.get("id") == conn_id:
             connections[index] = payload
             break
     else:
@@ -280,15 +349,16 @@ def delete_connection(conn_id: str) -> None:
 def ensure_default_connection() -> None:
     """Seed a local PostgreSQL connection on first run.
 
-    The password is read from ``DB_PASSWORD`` in
-    ``~/projects/Tax.ai/backend/.env`` — the same database already in use on
-    this machine. When it cannot be read the password is left empty for the
-    user to fill in from the connection manager.
+    The password is read from ``DB_PASSWORD`` in the seed environment file —
+    by default ``~/projects/Tax.ai/backend/.env``, the same database already in
+    use on this machine. The path can be overridden with ``SQLLAB_SEED_ENV``.
+    When the password cannot be read it is left empty for the user to fill in
+    from the connection manager.
     """
     connections = load_connections()
     if connections:
         return
-    password = _read_tax_ai_password()
+    password = _read_seed_password()
     connections.append(
         {
             "id": "pg_local",
@@ -304,13 +374,15 @@ def ensure_default_connection() -> None:
     save_connections(connections)
 
 
-def _read_tax_ai_password() -> str:
-    """Return ``DB_PASSWORD`` from the sibling Tax.ai project, or an empty string."""
-    env_path = Path(os.path.expanduser("~/projects/Tax.ai/backend/.env"))
-    if not env_path.exists():
+def _read_seed_password() -> str:
+    """Return ``DB_PASSWORD`` from the seed environment file, or an empty string."""
+    path = Path(os.path.expanduser(
+        env_value("SQLLAB_SEED_ENV", "~/projects/Tax.ai/backend/.env") or ""
+    ))
+    if not path.is_file():
         return ""
     try:
-        for line in env_path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8").splitlines():
             if line.startswith("DB_PASSWORD="):
                 return line.split("=", 1)[1].strip().strip("\"'")
     except OSError:

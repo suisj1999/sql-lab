@@ -88,6 +88,33 @@ _IDENTIFIER_LITERAL = re.compile(r'"(?:[^"]|"")*"')
 _LINE_COMMENT = re.compile(r"--[^\n]*")
 _BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 
+# A table name, quoted or bare, and optionally schema-qualified.
+_IDENTIFIER_NAME = r'(?:"[^"]*"|`[^`]*`|[^\W\d][\w$]*)'
+
+
+def _unquote(name: str) -> str:
+    """Return an identifier with its quotes removed."""
+    if len(name) >= 2 and name[0] == name[-1] and name[0] in '"`':
+        return name[1:-1]
+    return name
+
+
+def _strip_literals_keep_identifiers(sql: str) -> str:
+    """Remove comments and string literals but keep quoted identifiers.
+
+    Table names are frequently quoted, and :func:`strip_noise` blanks them,
+    so the reference extractor has to work on text that keeps the quotes.
+
+    Args:
+        sql: Raw SQL text.
+
+    Returns:
+        The SQL with comments removed and literal contents blanked.
+    """
+    text = _LINE_COMMENT.sub(" ", sql)
+    text = _BLOCK_COMMENT.sub(" ", text)
+    return _STRING_LITERAL.sub("''", text)
+
 
 class UnsafeStatement(ValueError):
     """Raised when a statement fails read-only validation."""
@@ -200,25 +227,28 @@ def find_referenced_tables(sql: str) -> list[str]:
 
     Returns:
         Referenced table names in first-seen order, CTE names excluded.
+        Quotes are stripped, so ``FROM "Orders"`` yields ``Orders``.
     """
-    text = strip_noise(sql)
+    text = _strip_literals_keep_identifiers(sql)
     ctes = _cte_names(text)
     found: list[str] = []
+    name = rf"(?:{_IDENTIFIER_NAME}\.)?{_IDENTIFIER_NAME}"
     patterns = (
-        r"\bfrom\s+([^\W\d][\w$]*(?:\.[^\W\d][\w$]*)?)",
-        r"\bjoin\s+([^\W\d][\w$]*(?:\.[^\W\d][\w$]*)?)",
-        r"\bupdate\s+([^\W\d][\w$]*(?:\.[^\W\d][\w$]*)?)",
-        r"\binto\s+([^\W\d][\w$]*(?:\.[^\W\d][\w$]*)?)",
+        rf"\bfrom\s+({name})",
+        rf"\bjoin\s+({name})",
+        rf"\bupdate\s+({name})",
+        rf"\binto\s+({name})",
     )
     for pattern in patterns:
         for match in re.finditer(pattern, text, re.I):
-            name = match.group(1).strip()
-            if name.lower() in ("select", "lateral", "unnest", "values"):
+            raw = match.group(1).strip()
+            if raw.lower() in ("select", "lateral", "unnest", "values"):
                 continue
-            if name.lower() in ctes:
+            plain = ".".join(_unquote(part) for part in raw.split("."))
+            if plain.lower() in ctes:
                 continue
-            if name not in found:
-                found.append(name)
+            if plain not in found:
+                found.append(plain)
     return found
 
 
@@ -298,15 +328,15 @@ _CTE_NAME = r'(?:"[^"]*"|`[^`]*`|[^\W\d][\w$]*)'
 _CTE_HEADER = re.compile(rf"({_CTE_NAME})\s*(\([^)]*\))?\s*as\s*", re.I)
 
 
-def _cte_names(text: str) -> set[str]:
-    """Return the lowercased names declared in a leading WITH clause.
+def _skip_ctes(text: str) -> tuple[set[str], str]:
+    """Return the CTE names of a leading WITH clause and the text after it.
 
     Args:
-        text: SQL text that still contains its quotes — stripping them would
-            make the CTE names unrecognisable.
+        text: SQL text that still contains its quotes — CTE names are often
+            quoted aliases, and stripping them would hide the CTE.
 
     Returns:
-        The declared CTE names, or an empty set when there is no WITH clause.
+        The lowercased CTE names and the remaining text.
     """
     names: set[str] = set()
     s = re.sub(r"^\s*with\b", "", text, flags=re.I).lstrip()
@@ -325,7 +355,20 @@ def _cte_names(text: str) -> set[str]:
             s = s[1:].lstrip()
             continue
         break
-    return names
+    return names, s
+
+
+def _cte_names(text: str) -> set[str]:
+    """Return the lowercased names declared in a leading WITH clause.
+
+    Args:
+        text: SQL text that still contains its quotes — stripping them would
+            make the CTE names unrecognisable.
+
+    Returns:
+        The declared CTE names, or an empty set when there is no WITH clause.
+    """
+    return _skip_ctes(text)[0]
 
 
 def _first_keyword_after_ctes(text: str) -> str:
@@ -338,21 +381,7 @@ def _first_keyword_after_ctes(text: str) -> str:
     Returns:
         The lowercased keyword, or an empty string if none is found.
     """
-    s = re.sub(r"^\s*with\b", "", text, flags=re.I).lstrip()
-    if re.match(r"recursive\b", s, re.I):
-        s = re.sub(r"^recursive\b", "", s, flags=re.I).lstrip()
-    while True:
-        match = _CTE_HEADER.match(s)
-        if not match:
-            break
-        index = match.end()
-        if index >= len(s) or s[index] != "(":
-            break
-        s = s[_skip_balanced_parens(s, index):].lstrip()
-        if s.startswith(","):
-            s = s[1:].lstrip()
-            continue
-        break
+    _, s = _skip_ctes(text)
     match = re.match(r"[A-Za-z_]+", s)
     return match.group(0).lower() if match else ""
 
