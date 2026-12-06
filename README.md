@@ -34,6 +34,14 @@ available dialects — and then logs every request.
 Dependencies (`pyproject.toml`): `anthropic`, `psycopg[binary]`, `pymysql`.
 The frontend is plain HTML/CSS/JS with no build step.
 
+## Appearance
+
+A light editorial theme — ivory paper, near-black ink, a terracotta accent,
+hairline rules and square corners, with a serif face over a monospaced data
+layer. The whole palette lives in the custom properties at the top of
+`static/style.css`; nothing outside `:root` names a colour, so a restyle is a
+matter of editing the token block.
+
 ## Configuration
 
 Connections and settings live in `~/.config/sql-lab/` and are **not in the

@@ -129,6 +129,17 @@ import graph must stay acyclic: `dom` / `state` → `http` / `markdown` → `sch
 `tabs` → `actions` / `modal` → `main`. `static/js/dom.js` holds the element registry
 and the small DOM helpers; `state.js` holds the single mutable state object.
 
+**The palette is a token set.** `static/style.css` defines every colour in `:root`
+(`--bg`, `--text`, `--accent`, `--rule-strong`, …) and the rest of the file consumes
+them through `var()`. The theme is a light editorial one — ivory paper, near-black
+ink, a terracotta accent, hairline rules, square corners — but the rule that matters
+is the mechanism, not the palette: **nothing outside `:root` may name a colour.** A
+hard-coded value silently overrides the theme, and it is the one mistake that makes a
+restyle look half-finished. Alpha variants come from
+`color-mix(in srgb, var(--accent) 16%, transparent)` rather than from extra
+soft-colour tokens, so a colour can take any opacity at the use site without a
+bespoke token per alpha.
+
 **There is an ops layer around the HTTP layer.** `sql_lab/logging_setup.py` assembles
 the stdlib logger (a stream handler, plus a file handler when `--log-file` is given);
 `sql_lab/selfcheck.py` prints the startup summary — the `.env` file in use, the model,
